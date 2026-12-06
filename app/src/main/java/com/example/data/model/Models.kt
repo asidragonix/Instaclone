@@ -18,6 +18,7 @@ data class UserProfile(
     val category: String = "",
     val pronouns: String = "",
     val website: String = "",
+    val isVerified: Boolean = false,
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
     val postsCount: Long = 0L,
@@ -198,6 +199,8 @@ data class CallSession(
     val calleeUsername: String = "",
     val calleeAvatarData: String = "",
     val participantIds: List<String> = emptyList(),
+    val callerSessionId: String = "",
+    val calleeSessionId: String = "",
     val callType: String = "voice", // "voice" | "video"
     val status: String = "ringing", // "ringing" | "active" | "ended" | "declined" | "missed"
     @ServerTimestamp val createdAt: Timestamp? = null,

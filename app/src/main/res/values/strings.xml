@@ -83,4 +83,24 @@
     <string name="edit_caption">Edit Caption</string>
     <string name="highlights_title">Story Highlights</string>
     <string name="new_highlight">New</string>
+    <string name="email_sign_in_tab">Email &amp; Password</string>
+    <string name="sign_in_action">Sign In</string>
+    <string name="create_account_action">Create Account</string>
+    <string name="forgot_password">Forgot password?</string>
+    <string name="email_hint">Email address</string>
+    <string name="password_hint">Password (min 6 chars)</string>
+    <string name="or_continue_with">or continue with</string>
+    <string name="verified_badge_label">Verified Creator Badge</string>
+    <string name="cd_verified_account">Verified account</string>
+    <string name="create_button">Create</string>
+    <string name="same_account_device_title">You (Other Device)</string>
+    <string name="same_account_device_subtitle">Synced across all devices signed in as you</string>
+    <string name="test_incoming_ring">Test Ring</string>
+    <string name="delete_highlight">Delete Highlight</string>
+    <string name="empty_posts_title">Share Photos</string>
+    <string name="empty_posts_subtitle">When you share photos, they will appear on your profile.</string>
+    <string name="empty_reels_title">No Reels Yet</string>
+    <string name="empty_reels_subtitle">Short videos and remixes you share will appear here.</string>
+    <string name="empty_saved_title">Save Posts &amp; Reels</string>
+    <string name="empty_tagged_title">Photos &amp; Reels of You</string>
 </resources>

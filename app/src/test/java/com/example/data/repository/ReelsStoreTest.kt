@@ -112,4 +112,32 @@ class ReelsStoreTest {
         store.deleteReel(firstReel.id)
         assertTrue(store.uiState.value.reels.none { it.id == firstReel.id })
     }
+
+    @Test
+    fun `reels store isolates published reels and edits per signed-in userId`() {
+        val storeAlice = ReelsStore(context, userId = "uid_alice_test")
+        val storeBob = ReelsStore(context, userId = "uid_bob_test")
+
+        val alicePublished = storeAlice.publishEditedReel(
+            authorId = "uid_alice_test",
+            username = "alice",
+            displayName = "Alice",
+            avatarUrl = "",
+            videoUrl = ReelsStore.STUDIO_MEDIA_CLIPS.first().videoUrl,
+            posterUrl = ReelsStore.STUDIO_MEDIA_CLIPS.first().posterUrl,
+            caption = "Alice scoped reel #isolated",
+            audioTrack = "Track A",
+            filterPreset = "Original",
+            playbackSpeed = 1f,
+            trimStartPct = 0f,
+            trimEndPct = 100f,
+            overlayText = "ALICE"
+        )
+
+        val reloadedAlice = ReelsStore(context, userId = "uid_alice_test")
+        val reloadedBob = ReelsStore(context, userId = "uid_bob_test")
+
+        assertTrue(reloadedAlice.uiState.value.reels.any { it.id == alicePublished.id })
+        assertTrue(reloadedBob.uiState.value.reels.none { it.id == alicePublished.id })
+    }
 }

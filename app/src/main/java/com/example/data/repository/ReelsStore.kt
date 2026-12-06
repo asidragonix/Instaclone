@@ -13,12 +13,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-class ReelsStore(context: Context) {
+class ReelsStore(
+    context: Context,
+    private val userId: String = "default"
+) {
 
     private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
+
+    private val safeUidSuffix: String = userId.trim().ifBlank { "default" }
+    private val keyUserReels: String = "${KEY_USER_REELS}_$safeUidSuffix"
+    private val keyFriendReels: String = "${KEY_FRIEND_REELS}_$safeUidSuffix"
 
     private var userReels: MutableList<Reel> = mutableListOf()
     private var friendReels: MutableList<Reel> = mutableListOf()
@@ -204,13 +211,14 @@ class ReelsStore(context: Context) {
         friendReels.forEach { r -> friendArr.put(reelToJson(r)) }
 
         prefs.edit()
-            .putString(KEY_USER_REELS, userArr.toString())
-            .putString(KEY_FRIEND_REELS, friendArr.toString())
+            .putString(keyUserReels, userArr.toString())
+            .putString(keyFriendReels, friendArr.toString())
             .apply()
     }
 
     private fun loadFromPrefs() {
-        val userJson = prefs.getString(KEY_USER_REELS, null)
+        val userJson = prefs.getString(keyUserReels, null)
+            ?: if (safeUidSuffix == "default") prefs.getString(KEY_USER_REELS, null) else null
         userReels = if (!userJson.isNullOrBlank()) {
             runCatching { parseReelsArray(JSONArray(userJson)).toMutableList() }
                 .getOrElse { mutableListOf() }
@@ -218,7 +226,8 @@ class ReelsStore(context: Context) {
             mutableListOf()
         }
 
-        val friendJson = prefs.getString(KEY_FRIEND_REELS, null)
+        val friendJson = prefs.getString(keyFriendReels, null)
+            ?: if (safeUidSuffix == "default") prefs.getString(KEY_FRIEND_REELS, null) else null
         friendReels = if (!friendJson.isNullOrBlank()) {
             runCatching { parseReelsArray(JSONArray(friendJson)).toMutableList() }
                 .getOrElse { createDefaultCommunityReels().toMutableList() }

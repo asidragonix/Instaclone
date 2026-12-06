@@ -18,6 +18,7 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.repository.InstaCloneRepository
 import com.example.data.repository.ReelsStore
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,8 @@ class InstaCloneViewModel(
 
     private val _viewedStoryIds = MutableStateFlow<Set<String>>(emptySet())
     val viewedStoryIds: StateFlow<Set<String>> = _viewedStoryIds.asStateFlow()
+
+    val clientSessionId: String = "sess_${UUID.randomUUID().toString().replace("-", "").take(12)}"
 
     private val _localActiveCall = MutableStateFlow<CallSession?>(null)
     val localActiveCall: StateFlow<CallSession?> = _localActiveCall.asStateFlow()
@@ -208,8 +211,12 @@ class InstaCloneViewModel(
                 local
             }
         } else {
-            sessions.firstOrNull {
-                it.calleeId == currentUserId && it.status == "ringing"
+            val freshThresholdMs = System.currentTimeMillis() - 120_000L
+            sessions.firstOrNull { session ->
+                val isForMe = session.calleeId == currentUserId
+                val fromDifferentSession = session.callerSessionId.isBlank() || session.callerSessionId != clientSessionId
+                val createdMs = session.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                isForMe && session.status == "ringing" && fromDifferentSession && createdMs >= freshThresholdMs
             }
         }
     }.stateIn(
@@ -335,6 +342,7 @@ class InstaCloneViewModel(
         pronouns: String = "",
         website: String = "",
         visibility: String = "public",
+        isVerified: Boolean = false,
         onSaved: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -346,7 +354,8 @@ class InstaCloneViewModel(
                 category = category,
                 pronouns = pronouns,
                 website = website,
-                visibility = visibility
+                visibility = visibility,
+                isVerified = isVerified
             ).onSuccess {
                 _snackbarEvents.tryEmit("Profile updated")
                 onSaved()
@@ -489,6 +498,16 @@ class InstaCloneViewModel(
         }
     }
 
+    fun deleteHighlight(highlightId: String) {
+        viewModelScope.launch {
+            repository.deleteHighlight(highlightId).onSuccess {
+                _snackbarEvents.tryEmit("Highlight removed")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to remove highlight")
+            }
+        }
+    }
+
     // --- PROFILE & CONNECTIONS ---
 
     fun observeUserProfile(userId: String): Flow<UiState<UserProfile?>> =
@@ -565,24 +584,45 @@ class InstaCloneViewModel(
 
     // --- VOICE & VIDEO CALLS ---
 
+    fun isOutgoingCall(callSession: CallSession): Boolean {
+        if (callSession.callerSessionId.isNotBlank()) {
+            return callSession.callerSessionId == clientSessionId
+        }
+        return callSession.callerId == currentUserId && callSession.calleeId != currentUserId
+    }
+
     fun startCall(peerProfile: UserProfile, callType: String) {
-        if (peerProfile.userId == currentUserId) return
+        val safeType = if (callType == "video") "video" else "voice"
+        val isSelfOtherDevice = peerProfile.userId == currentUserId
         viewModelScope.launch {
             val myProfile = currentMyProfileOrFallback()
-            repository.startCallSession(myProfile, peerProfile, callType).onSuccess { session ->
+            val resolvedPeer = if (isSelfOtherDevice) {
+                myProfile.copy(
+                    displayName = "You (Other Device)"
+                )
+            } else {
+                peerProfile
+            }
+            repository.startCallSession(
+                myProfile = myProfile,
+                peerProfile = resolvedPeer,
+                callType = safeType,
+                callerSessionId = clientSessionId
+            ).onSuccess { session ->
                 _localActiveCall.value = session
             }.onFailure { err ->
-                // Graceful fallback local call overlay if peer profile doc not yet present
+                // Graceful fallback local call overlay if offline or community creator doc not in Firestore
                 _localActiveCall.value = CallSession(
                     id = "local_${System.currentTimeMillis()}",
                     callerId = currentUserId,
                     callerUsername = myProfile.username,
                     callerAvatarData = myProfile.avatarData,
-                    calleeId = peerProfile.userId,
-                    calleeUsername = peerProfile.username,
-                    calleeAvatarData = peerProfile.avatarData,
-                    participantIds = listOf(currentUserId, peerProfile.userId),
-                    callType = callType,
+                    calleeId = resolvedPeer.userId,
+                    calleeUsername = resolvedPeer.username,
+                    calleeAvatarData = resolvedPeer.avatarData,
+                    participantIds = listOf(currentUserId, resolvedPeer.userId),
+                    callerSessionId = clientSessionId,
+                    callType = safeType,
                     status = "ringing"
                 )
                 Log.w(TAG, "Call signaling fallback to local overlay", err)
@@ -590,22 +630,45 @@ class InstaCloneViewModel(
         }
     }
 
+    fun startIncomingCallPreview(peerProfile: UserProfile, callType: String) {
+        val myProfile = currentMyProfileOrFallback()
+        val safeType = if (callType == "video") "video" else "voice"
+        val callerName = peerProfile.username.ifBlank { "creator" }
+        _localActiveCall.value = CallSession(
+            id = "demo_${System.currentTimeMillis()}",
+            callerId = peerProfile.userId.ifBlank { callerName },
+            callerUsername = callerName,
+            callerAvatarData = peerProfile.avatarData,
+            calleeId = currentUserId,
+            calleeUsername = myProfile.username,
+            calleeAvatarData = myProfile.avatarData,
+            participantIds = listOf(peerProfile.userId.ifBlank { callerName }, currentUserId),
+            callerSessionId = "demo_remote_session",
+            callType = safeType,
+            status = "ringing"
+        )
+    }
+
+    private fun isLocalOnlyCall(callId: String): Boolean =
+        callId.startsWith("local_") || callId.startsWith("demo_")
+
     fun acceptCall(callSession: CallSession) {
-        _localActiveCall.value = callSession.copy(status = "active")
-        if (!callSession.id.startsWith("local_")) {
+        _localActiveCall.value = callSession.copy(status = "active", calleeSessionId = clientSessionId)
+        if (!isLocalOnlyCall(callSession.id)) {
             viewModelScope.launch {
-                repository.updateCallStatus(callSession.id, "active")
+                repository.updateCallStatus(callSession.id, "active", calleeSessionId = clientSessionId)
             }
         }
     }
 
     fun declineCall(callSession: CallSession) {
         _localActiveCall.value = null
-        if (!callSession.id.startsWith("local_")) {
+        if (!isLocalOnlyCall(callSession.id)) {
             viewModelScope.launch {
-                repository.updateCallStatus(callSession.id, "declined")
+                repository.updateCallStatus(callSession.id, "declined", calleeSessionId = clientSessionId)
             }
         }
+        _snackbarEvents.tryEmit("Call declined")
     }
 
     fun clearLocalActiveCallOnRemoteTermination(sessionId: String, remoteStatus: String) {
@@ -623,10 +686,10 @@ class InstaCloneViewModel(
     fun markLocalCallConnected() {
         val current = _localActiveCall.value ?: return
         if (current.status == "ringing") {
-            _localActiveCall.value = current.copy(status = "active")
-            if (!current.id.startsWith("local_")) {
+            _localActiveCall.value = current.copy(status = "active", calleeSessionId = clientSessionId)
+            if (!isLocalOnlyCall(current.id)) {
                 viewModelScope.launch {
-                    repository.updateCallStatus(current.id, "active")
+                    repository.updateCallStatus(current.id, "active", calleeSessionId = clientSessionId)
                 }
             }
         }
@@ -634,33 +697,39 @@ class InstaCloneViewModel(
 
     fun endCall(callSession: CallSession, durationSeconds: Int) {
         _localActiveCall.value = null
-        val peerId = if (callSession.callerId == currentUserId) callSession.calleeId else callSession.callerId
-        val peerName = if (callSession.callerId == currentUserId) callSession.calleeUsername else callSession.callerUsername
-        val peerAvatar = if (callSession.callerId == currentUserId) callSession.calleeAvatarData else callSession.callerAvatarData
+        val outgoing = isOutgoingCall(callSession)
+        val peerId = if (outgoing) callSession.calleeId else callSession.callerId
+        val peerName = if (outgoing) callSession.calleeUsername else callSession.callerUsername
+        val peerAvatar = if (outgoing) callSession.calleeAvatarData else callSession.callerAvatarData
+        val label = if (callSession.callType == "video") "Video call" else "Voice call"
+        val summary = if (durationSeconds > 0) {
+            val mins = durationSeconds / 60
+            val secs = durationSeconds % 60
+            "$label ended • ${String.format("%02d:%02d", mins, secs)}"
+        } else {
+            "$label • Missed / Cancelled"
+        }
+        _snackbarEvents.tryEmit(summary)
+
         viewModelScope.launch {
-            if (!callSession.id.startsWith("local_")) {
+            if (!isLocalOnlyCall(callSession.id)) {
                 repository.updateCallStatus(callSession.id, "ended")
             }
-            val label = if (callSession.callType == "video") "Video call" else "Voice call"
-            val summary = if (durationSeconds > 0) {
-                val mins = durationSeconds / 60
-                val secs = durationSeconds % 60
-                "$label ended • ${String.format("%02d:%02d", mins, secs)}"
-            } else {
-                "$label • Missed / Cancelled"
+            val peerDocExists = peerId == currentUserId || repository.profileExists(peerId)
+            if (peerDocExists && !callSession.id.startsWith("demo_")) {
+                val myProfile = currentMyProfileOrFallback()
+                repository.sendDirectMessage(
+                    myProfile = myProfile,
+                    peerProfile = UserProfile(
+                        id = peerId,
+                        userId = peerId,
+                        username = peerName,
+                        displayName = peerName,
+                        avatarData = peerAvatar
+                    ),
+                    text = summary
+                )
             }
-            val myProfile = currentMyProfileOrFallback()
-            repository.sendDirectMessage(
-                myProfile = myProfile,
-                peerProfile = UserProfile(
-                    id = peerId,
-                    userId = peerId,
-                    username = peerName,
-                    displayName = peerName,
-                    avatarData = peerAvatar
-                ),
-                text = summary
-            )
         }
     }
 

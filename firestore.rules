@@ -33,6 +33,7 @@ service cloud.firestore {
              (!('category' in data) || (data.category is string && data.category.size() <= 50)) &&
              (!('pronouns' in data) || (data.pronouns is string && data.pronouns.size() <= 30)) &&
              (!('website' in data) || (data.website is string && data.website.size() <= 200)) &&
+             (!('isVerified' in data) || data.isVerified is bool) &&
              data.followersCount is int && data.followersCount >= 0 &&
              data.followingCount is int && data.followingCount >= 0 &&
              data.postsCount is int && data.postsCount >= 0 &&
@@ -88,7 +89,7 @@ service cloud.firestore {
       return data.participantIds is list && data.participantIds.size() == 2 &&
              data.participantIds[0] is string && isValidId(data.participantIds[0]) &&
              data.participantIds[1] is string && isValidId(data.participantIds[1]) &&
-             data.participantIds[0] != data.participantIds[1] &&
+             (data.participantIds[0] != data.participantIds[1] || data.participantIds[0] == request.auth.uid) &&
              request.auth.uid in data.participantIds &&
              data.userOneId is string && data.userOneId == data.participantIds[0] &&
              data.userOneUsername is string && data.userOneUsername.size() >= 2 && data.userOneUsername.size() <= 30 &&
@@ -108,7 +109,7 @@ service cloud.firestore {
              data.participantIds is list && data.participantIds.size() == 2 &&
              data.participantIds[0] is string && isValidId(data.participantIds[0]) &&
              data.participantIds[1] is string && isValidId(data.participantIds[1]) &&
-             data.participantIds[0] != data.participantIds[1] &&
+             (data.participantIds[0] != data.participantIds[1] || data.participantIds[0] == request.auth.uid) &&
              request.auth.uid in data.participantIds &&
              data.senderId is string && isValidId(data.senderId) &&
              data.senderUsername is string && data.senderUsername.size() >= 2 && data.senderUsername.size() <= 30 &&
@@ -175,9 +176,11 @@ service cloud.firestore {
              data.callerUsername is string && data.callerUsername.size() >= 2 && data.callerUsername.size() <= 30 &&
              data.callerAvatarData is string && data.callerAvatarData.size() <= 350000 &&
              data.calleeId is string && isValidId(data.calleeId) &&
-             data.calleeId != data.callerId &&
+             (data.calleeId != data.callerId || data.calleeId == request.auth.uid) &&
              data.calleeUsername is string && data.calleeUsername.size() >= 2 && data.calleeUsername.size() <= 30 &&
              data.calleeAvatarData is string && data.calleeAvatarData.size() <= 350000 &&
+             (!('callerSessionId' in data) || (data.callerSessionId is string && data.callerSessionId.size() <= 80)) &&
+             (!('calleeSessionId' in data) || (data.calleeSessionId is string && data.calleeSessionId.size() <= 80)) &&
              data.participantIds is list && data.participantIds.size() == 2 &&
              request.auth.uid in data.participantIds &&
              data.callType is string && data.callType in ['voice', 'video'] &&
@@ -205,7 +208,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'username', 'displayName', 'bio', 'avatarData',
-                         'category', 'pronouns', 'website',
+                         'category', 'pronouns', 'website', 'isVerified',
                          'followersCount', 'followingCount', 'postsCount', 'visibility',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -224,7 +227,7 @@ service cloud.firestore {
                           incoming().followersCount == existing().followersCount &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'username', 'displayName', 'bio', 'avatarData',
-                            'category', 'pronouns', 'website',
+                            'category', 'pronouns', 'website', 'isVerified',
                             'visibility', 'postsCount', 'followingCount', 'updatedAt'
                           ])) ||
                          // Action 2: Atomic Follow (+1 followersCount)
@@ -629,6 +632,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'callerId', 'callerUsername', 'callerAvatarData',
                          'calleeId', 'calleeUsername', 'calleeAvatarData',
+                         'callerSessionId', 'calleeSessionId',
                          'participantIds', 'callType', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidCallSession(incoming());
@@ -642,7 +646,7 @@ service cloud.firestore {
                        incoming().participantIds == existing().participantIds &&
                        incoming().callType == existing().callType &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'calleeSessionId', 'updatedAt']);
 
       allow delete: if false;
     }

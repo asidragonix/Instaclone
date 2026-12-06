@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -79,7 +81,8 @@ fun EditProfileDialog(
         category: String,
         pronouns: String,
         website: String,
-        visibility: String
+        visibility: String,
+        isVerified: Boolean
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -93,6 +96,7 @@ fun EditProfileDialog(
     var pronouns by remember { mutableStateOf(initialProfile.pronouns) }
     var website by remember { mutableStateOf(initialProfile.website) }
     var visibility by remember { mutableStateOf(initialProfile.visibility) }
+    var isVerified by remember { mutableStateOf(initialProfile.isVerified) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -197,12 +201,38 @@ fun EditProfileDialog(
                         label = { Text("Private") }
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Filled.Verified,
+                            contentDescription = stringResource(R.string.cd_verified_account),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.verified_badge_label),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Switch(
+                        checked = isVerified,
+                        onCheckedChange = { isVerified = it },
+                        modifier = Modifier.testTag("edit_profile_verified_switch")
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(username, displayName, bio, avatarData, category, pronouns, website, visibility)
+                    onSave(username, displayName, bio, avatarData, category, pronouns, website, visibility, isVerified)
                 },
                 modifier = Modifier.testTag("save_profile_button")
             ) {
@@ -302,12 +332,24 @@ fun FollowConnectionsDialog(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = user.username,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = user.username,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (user.isVerified) {
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.Filled.Verified,
+                                                contentDescription = stringResource(R.string.cd_verified_account),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = user.displayName,
                                         style = MaterialTheme.typography.bodySmall,

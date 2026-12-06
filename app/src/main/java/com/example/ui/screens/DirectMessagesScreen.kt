@@ -35,7 +35,11 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.CircularProgressIndicator
@@ -94,6 +98,7 @@ import java.util.Locale
 @Composable
 fun DirectMessagesScreen(
     currentUserId: String,
+    myProfile: UserProfile? = null,
     conversationsState: UiState<List<Conversation>>,
     creatorsState: UiState<List<UserProfile>>,
     callSessions: List<CallSession>,
@@ -105,8 +110,20 @@ fun DirectMessagesScreen(
     onToggleReaction: (String, DirectMessage, String) -> Unit,
     onDeleteMessage: (String, String) -> Unit,
     onStartCall: (UserProfile, String) -> Unit,
+    onStartIncomingCallPreview: (UserProfile, String) -> Unit = { _, _ -> },
     onOpenProfile: (String) -> Unit
 ) {
+    val selfDevicePeer = remember(currentUserId, myProfile) {
+        UserProfile(
+            id = currentUserId,
+            userId = currentUserId,
+            username = myProfile?.username?.ifBlank { "you" } ?: "you",
+            displayName = "You (Other Device)",
+            avatarData = myProfile?.avatarData.orEmpty(),
+            isVerified = myProfile?.isVerified ?: false
+        )
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -118,12 +135,14 @@ fun DirectMessagesScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 ConversationInboxPane(
                     currentUserId = currentUserId,
+                    selfDevicePeer = selfDevicePeer,
                     conversationsState = conversationsState,
                     creatorsState = creatorsState,
                     callSessions = callSessions,
                     activePeerId = selectedPeer?.userId,
                     onSelectPeer = { onSelectPeer(it) },
                     onStartCall = onStartCall,
+                    onStartIncomingCallPreview = onStartIncomingCallPreview,
                     modifier = Modifier
                         .width(340.dp)
                         .fillMaxHeight()
@@ -143,6 +162,7 @@ fun DirectMessagesScreen(
                         onBack = { onSelectPeer(null) },
                         onOpenProfile = { onOpenProfile(selectedPeer.userId) },
                         onStartCall = { callType -> onStartCall(selectedPeer, callType) },
+                        onTestIncomingRing = { callType -> onStartIncomingCallPreview(selectedPeer, callType) },
                         onSend = { text, att, reply -> onSendMessage(selectedPeer, text, att, reply) },
                         onToggleReaction = { msg, emoji -> onToggleReaction(convId, msg, emoji) },
                         onDeleteMessage = { msgId -> onDeleteMessage(convId, msgId) },
@@ -170,6 +190,7 @@ fun DirectMessagesScreen(
                     onBack = { onSelectPeer(null) },
                     onOpenProfile = { onOpenProfile(selectedPeer.userId) },
                     onStartCall = { callType -> onStartCall(selectedPeer, callType) },
+                    onTestIncomingRing = { callType -> onStartIncomingCallPreview(selectedPeer, callType) },
                     onSend = { text, att, reply -> onSendMessage(selectedPeer, text, att, reply) },
                     onToggleReaction = { msg, emoji -> onToggleReaction(convId, msg, emoji) },
                     onDeleteMessage = { msgId -> onDeleteMessage(convId, msgId) },
@@ -178,12 +199,14 @@ fun DirectMessagesScreen(
             } else {
                 ConversationInboxPane(
                     currentUserId = currentUserId,
+                    selfDevicePeer = selfDevicePeer,
                     conversationsState = conversationsState,
                     creatorsState = creatorsState,
                     callSessions = callSessions,
                     activePeerId = null,
                     onSelectPeer = { onSelectPeer(it) },
                     onStartCall = onStartCall,
+                    onStartIncomingCallPreview = onStartIncomingCallPreview,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -194,12 +217,14 @@ fun DirectMessagesScreen(
 @Composable
 private fun ConversationInboxPane(
     currentUserId: String,
+    selfDevicePeer: UserProfile,
     conversationsState: UiState<List<Conversation>>,
     creatorsState: UiState<List<UserProfile>>,
     callSessions: List<CallSession>,
     activePeerId: String?,
     onSelectPeer: (UserProfile) -> Unit,
     onStartCall: (UserProfile, String) -> Unit,
+    onStartIncomingCallPreview: (UserProfile, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -262,44 +287,151 @@ private fun ConversationInboxPane(
                 .testTag("dm_search_input")
         )
 
-        if (otherCreators.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.dm_start_chat),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            )
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(otherCreators, key = { it.userId }) { user ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(66.dp)
-                            .clickable { onSelectPeer(user) }
-                            .testTag("start_dm_user_${user.userId}")
-                    ) {
+        Text(
+            text = stringResource(R.string.dm_start_chat),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "self_other_device") {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(74.dp)
+                        .clickable { onSelectPeer(selfDevicePeer) }
+                        .testTag("start_dm_self_device")
+                ) {
+                    Box(contentAlignment = Alignment.BottomEnd) {
                         StoryAvatarRing(
-                            avatarData = user.avatarData,
-                            username = user.username,
+                            avatarData = selfDevicePeer.avatarData,
+                            username = selfDevicePeer.username,
                             size = 54.dp
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Devices,
+                                    contentDescription = stringResource(R.string.same_account_device_title),
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Your Device",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            items(otherCreators, key = { it.userId }) { user ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(66.dp)
+                        .clickable { onSelectPeer(user) }
+                        .testTag("start_dm_user_${user.userId}")
+                ) {
+                    StoryAvatarRing(
+                        avatarData = user.avatarData,
+                        username = user.username,
+                        size = 54.dp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = user.username,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (user.isVerified) {
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Verified,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         if (showCallsTab) {
+            // Same-Account Multi-Device & Test Ring quick action banner
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Devices,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.same_account_device_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.same_account_device_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { onStartIncomingCallPreview(otherCreators.firstOrNull() ?: selfDevicePeer, "video") },
+                        modifier = Modifier.testTag("calls_test_ring_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = stringResource(R.string.test_incoming_ring),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = { onStartCall(selfDevicePeer, "voice") },
+                        modifier = Modifier.testTag("calls_self_voice_button")
+                    ) {
+                        Icon(Icons.Filled.Call, contentDescription = stringResource(R.string.cd_voice_call))
+                    }
+                    IconButton(
+                        onClick = { onStartCall(selfDevicePeer, "video") },
+                        modifier = Modifier.testTag("calls_self_video_button")
+                    ) {
+                        Icon(Icons.Filled.Videocam, contentDescription = stringResource(R.string.cd_video_call))
+                    }
+                }
+            }
+
             val filteredCalls = remember(callSessions, q) {
                 if (q.isEmpty()) callSessions
                 else callSessions.filter {
@@ -310,7 +442,7 @@ private fun ConversationInboxPane(
             if (filteredCalls.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "No recent calls yet. Tap a friend above or open any chat to start a Voice or Video call.",
+                        text = "No recent calls yet. Call Your Other Device above, tap Test Ring to preview an incoming call, or open any chat.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -322,15 +454,17 @@ private fun ConversationInboxPane(
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
                     items(filteredCalls, key = { it.id }) { call ->
-                        val isOutgoing = call.callerId == currentUserId
-                        val peerId = if (isOutgoing) call.calleeId else call.callerId
-                        val peerName = if (isOutgoing) call.calleeUsername else call.callerUsername
+                        val isSameAccount = call.callerId == currentUserId && call.calleeId == currentUserId
+                        val isOutgoing = call.callerId == currentUserId && !isSameAccount
+                        val peerId = if (isSameAccount) currentUserId else if (isOutgoing) call.calleeId else call.callerId
+                        val peerName = if (isSameAccount) selfDevicePeer.username else if (isOutgoing) call.calleeUsername else call.callerUsername
+                        val peerDisplay = if (isSameAccount) "You (Other Device)" else "@$peerName"
                         val peerAvatar = if (isOutgoing) call.calleeAvatarData else call.callerAvatarData
                         val peerProfile = UserProfile(
                             id = peerId,
                             userId = peerId,
                             username = peerName,
-                            displayName = peerName,
+                            displayName = if (isSameAccount) "You (Other Device)" else peerName,
                             avatarData = peerAvatar
                         )
                         Row(
@@ -349,12 +483,12 @@ private fun ConversationInboxPane(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "@$peerName",
+                                    text = peerDisplay,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${if (isOutgoing) "Outgoing" else "Incoming"} ${call.callType} • ${call.status} • ${TimeFormatter.formatRelative(call.createdAt)}",
+                                    text = "${if (isSameAccount) "Multi-device" else if (isOutgoing) "Outgoing" else "Incoming"} ${call.callType} • ${call.status} • ${TimeFormatter.formatRelative(call.createdAt)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -486,6 +620,7 @@ private fun ChatThreadPane(
     onBack: () -> Unit,
     onOpenProfile: () -> Unit,
     onStartCall: (callType: String) -> Unit,
+    onTestIncomingRing: (callType: String) -> Unit,
     onSend: (String, PendingAttachment?, DirectMessage?) -> Unit,
     onToggleReaction: (DirectMessage, String) -> Unit,
     onDeleteMessage: (String) -> Unit,
@@ -501,6 +636,7 @@ private fun ChatThreadPane(
     var isProcessingAttachment by remember { mutableStateOf(false) }
     var attachmentError by remember { mutableStateOf<String?>(null) }
     var showAttachMenu by remember { mutableStateOf(false) }
+    var showCallMoreMenu by remember { mutableStateOf(false) }
 
     var lightboxImageData by remember { mutableStateOf<String?>(null) }
     var videoPlayerUri by remember { mutableStateOf<String?>(null) }
@@ -610,17 +746,39 @@ private fun ChatThreadPane(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (peer.userId == currentUserId) {
+                                stringResource(R.string.same_account_device_title)
+                            } else {
+                                peer.username
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (peer.isVerified) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Verified,
+                                contentDescription = stringResource(R.string.cd_verified_account),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = peer.username,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        text = if (peer.userId == currentUserId) {
+                            stringResource(R.string.same_account_device_subtitle)
+                        } else {
+                            "Tap profile • End-to-end synced"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Tap profile • End-to-end synced",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -645,6 +803,40 @@ private fun ChatThreadPane(
                     contentDescription = stringResource(R.string.cd_video_call),
                     tint = MaterialTheme.colorScheme.onBackground
                 )
+            }
+
+            Box {
+                IconButton(
+                    onClick = { showCallMoreMenu = true },
+                    modifier = Modifier.testTag("chat_more_call_options")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Call preview options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                DropdownMenu(
+                    expanded = showCallMoreMenu,
+                    onDismissRequest = { showCallMoreMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("${stringResource(R.string.test_incoming_ring)} (Voice)") },
+                        leadingIcon = { Icon(Icons.Filled.NotificationsActive, contentDescription = null) },
+                        onClick = {
+                            showCallMoreMenu = false
+                            onTestIncomingRing("voice")
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("${stringResource(R.string.test_incoming_ring)} (Video)") },
+                        leadingIcon = { Icon(Icons.Filled.Videocam, contentDescription = null) },
+                        onClick = {
+                            showCallMoreMenu = false
+                            onTestIncomingRing("video")
+                        }
+                    )
+                }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

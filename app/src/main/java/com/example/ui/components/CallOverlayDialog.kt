@@ -3,8 +3,10 @@ package com.example.ui.components
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -80,20 +83,23 @@ import com.example.data.model.CallSession
 import com.example.ui.theme.HeartLikeRed
 import com.example.ui.theme.InstaCoral
 import com.example.ui.theme.InstaViolet
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 @Composable
 fun CallOverlayDialog(
     callSession: CallSession,
     currentUserId: String,
+    isOutgoing: Boolean,
     onAcceptCall: () -> Unit,
     onDeclineCall: () -> Unit,
     onMarkConnected: () -> Unit,
     onEndCall: (durationSeconds: Int) -> Unit
 ) {
     val context = LocalContext.current
-    val isOutgoing = callSession.callerId == currentUserId
-    val peerName = if (isOutgoing) callSession.calleeUsername else callSession.callerUsername
+    val isSelfDeviceCall = callSession.callerId == currentUserId && callSession.calleeId == currentUserId
+    val rawPeerName = if (isOutgoing) callSession.calleeUsername else callSession.callerUsername
+    val peerName = if (isSelfDeviceCall) "$rawPeerName (Other Device)" else rawPeerName
     val peerAvatar = if (isOutgoing) callSession.calleeAvatarData else callSession.callerAvatarData
     val isVideoCall = callSession.callType == "video"
 
@@ -161,7 +167,7 @@ fun CallOverlayDialog(
         }
     }
 
-    // Real AudioManager communication mode, speakerphone, and mic mute routing
+    // Real AudioManager communication mode, API 31+ speaker routing, and mic mute
     val audioManager = remember(context) {
         runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
     }
@@ -174,6 +180,9 @@ fun CallOverlayDialog(
         }
         onDispose {
             runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager?.clearCommunicationDevice()
+                }
                 if (prevSpeaker != null) audioManager?.isSpeakerphoneOn = prevSpeaker
                 if (prevMute != null) audioManager?.isMicrophoneMute = prevMute
                 if (prevMode != null) audioManager?.mode = prevMode
@@ -183,12 +192,25 @@ fun CallOverlayDialog(
 
     LaunchedEffect(isSpeakerOn, isMicMuted) {
         runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioManager != null) {
+                val targetType = if (isSpeakerOn) {
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                } else {
+                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                }
+                val device = audioManager.availableCommunicationDevices.firstOrNull { it.type == targetType }
+                if (device != null) {
+                    audioManager.setCommunicationDevice(device)
+                } else if (!isSpeakerOn) {
+                    audioManager.clearCommunicationDevice()
+                }
+            }
             audioManager?.isSpeakerphoneOn = isSpeakerOn
             audioManager?.isMicrophoneMute = isMicMuted
         }
     }
 
-    // Subtle Ringing / Ringback Tone while status == "ringing"
+    // Ringing / Ringback Tone while status == "ringing"
     LaunchedEffect(callSession.status, isOutgoing) {
         if (callSession.status == "ringing") {
             val toneGen = runCatching {
@@ -217,11 +239,11 @@ fun CallOverlayDialog(
         }
     }
 
-    // Pulsing halo animation for ringing state
+    // Pulsing halo animation for ringing & voice audio activity
     val infiniteTransition = rememberInfiniteTransition(label = "callRingPulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 1.24f,
+        targetValue = 1.26f,
         animationSpec = infiniteRepeatable(
             animation = tween(1100),
             repeatMode = RepeatMode.Restart
@@ -262,19 +284,52 @@ fun CallOverlayDialog(
                 .navigationBarsPadding()
                 .padding(20.dp)
         ) {
-            // Live CameraX background preview during ringing if video & camera enabled, OR PiP during active
-            if (isVideoCall && isCameraEnabled && hasCameraPermission && callSession.status == "ringing") {
-                LiveCameraPreviewSurface(
-                    isFrontCamera = isFrontCamera,
-                    onCameraError = { cameraError = it },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(24.dp))
-                        .alpha(0.38f)
-                )
+            // Single shared CameraX preview instance across ringing -> active transitions (prevents black-screen unbind race)
+            if (isVideoCall && isCameraEnabled && hasCameraPermission) {
+                val isActiveVideo = callSession.status == "active"
+                Box(
+                    modifier = if (isActiveVideo) {
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 56.dp, end = 4.dp)
+                            .size(width = 116.dp, height = 168.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(2.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                            .background(Color.Black)
+                            .testTag("call_local_camera_pip")
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(24.dp))
+                            .alpha(0.38f)
+                            .testTag("call_ringing_camera_backdrop")
+                    }
+                ) {
+                    LiveCameraPreviewSurface(
+                        isFrontCamera = isFrontCamera,
+                        onCameraError = { cameraError = it },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (isActiveVideo) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Black.copy(alpha = 0.62f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(6.dp)
+                        ) {
+                            Text(
+                                text = if (isFrontCamera) "Front" else "Rear",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
 
-            // Top Call Type Badge, Timer Pill, and Permission Retry Banner
+            // Top Call Type Badge, Timer Pill, Status Chips & Permission Retry Banner
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -305,12 +360,44 @@ fun CallOverlayDialog(
                             val m = elapsedSeconds / 60
                             val s = elapsedSeconds % 60
                             Text(
-                                text = String.format("%02d:%02d", m, s),
+                                text = String.format(Locale.US, "%02d:%02d", m, s),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF9DF0B8),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
+                        }
+                    }
+                }
+
+                if (isMicMuted || (isVideoCall && !isCameraEnabled)) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isMicMuted) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.5f)
+                            ) {
+                                Text(
+                                    text = "Mic Muted",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFFB4AB),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (isVideoCall && !isCameraEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.5f)
+                            ) {
+                                Text(
+                                    text = "Camera Off",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -336,53 +423,21 @@ fun CallOverlayDialog(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = InstaCoral,
-                                modifier = Modifier.clickable {
-                                    permissionLauncher.launch(requiredPermissions)
-                                }
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        permissionLauncher.launch(requiredPermissions)
+                                    }
                             ) {
                                 Text(
                                     text = "Retry",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // Picture-in-Picture Live CameraX Preview card when active video call
-            if (isVideoCall && isCameraEnabled && hasCameraPermission && callSession.status == "active") {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 56.dp, end = 4.dp)
-                        .size(width = 112.dp, height = 164.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .border(2.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
-                        .background(Color.Black)
-                        .testTag("call_local_camera_pip")
-                ) {
-                    LiveCameraPreviewSurface(
-                        isFrontCamera = isFrontCamera,
-                        onCameraError = { cameraError = it },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.Black.copy(alpha = 0.6f),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(6.dp)
-                    ) {
-                        Text(
-                            text = if (isFrontCamera) "Front" else "Rear",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
                     }
                 }
             }
@@ -394,19 +449,19 @@ fun CallOverlayDialog(
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (callSession.status == "ringing") {
+                    if (callSession.status == "ringing" || (!isVideoCall && callSession.status == "active" && !isMicMuted)) {
                         Box(
                             modifier = Modifier
-                                .size(124.dp)
+                                .size(126.dp)
                                 .scale(pulseScale)
                                 .alpha(pulseAlpha)
                                 .clip(CircleShape)
-                                .background(InstaCoral)
+                                .background(if (callSession.status == "active") Color(0xFF1DB954) else InstaCoral)
                         )
                     }
                     StoryAvatarRing(
                         avatarData = peerAvatar,
-                        username = peerName,
+                        username = rawPeerName,
                         size = 112.dp,
                         showGradientRing = true
                     )
@@ -423,9 +478,14 @@ fun CallOverlayDialog(
                     "active" -> {
                         val m = elapsedSeconds / 60
                         val s = elapsedSeconds % 60
-                        "Connected • ${String.format("%02d:%02d", m, s)}"
+                        val modeLabel = if (isVideoCall) "Video Live" else "Voice Connected"
+                        "$modeLabel • ${String.format(Locale.US, "%02d:%02d", m, s)}"
                     }
-                    "ringing" -> if (isOutgoing) "Ringing…" else "Incoming ${callSession.callType} call…"
+                    "ringing" -> when {
+                        isOutgoing && isSelfDeviceCall -> "Ringing your other device…"
+                        isOutgoing -> "Ringing…"
+                        else -> "Incoming ${callSession.callType} call…"
+                    }
                     else -> callSession.status.replaceFirstChar { it.uppercase() }
                 }
 
@@ -618,6 +678,7 @@ private fun LiveCameraPreviewSurface(
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
+    var boundPreview by remember { mutableStateOf<Preview?>(null) }
 
     LaunchedEffect(isFrontCamera, lifecycleOwner) {
         runCatching {
@@ -639,8 +700,12 @@ private fun LiveCameraPreviewSurface(
                         } else {
                             CameraSelector.DEFAULT_BACK_CAMERA
                         }
+                        boundPreview?.let { old ->
+                            runCatching { cameraProvider.unbind(old) }
+                        }
                         cameraProvider.unbindAll()
                         cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview)
+                        boundPreview = preview
                         onCameraError(null)
                     }.onFailure { err ->
                         onCameraError(err.localizedMessage ?: "Camera unavailable")
@@ -656,7 +721,9 @@ private fun LiveCameraPreviewSurface(
     DisposableEffect(Unit) {
         onDispose {
             runCatching {
-                ProcessCameraProvider.getInstance(context).get().unbindAll()
+                val cameraProvider = ProcessCameraProvider.getInstance(context).get()
+                boundPreview?.let { cameraProvider.unbind(it) }
+                boundPreview = null
             }
         }
     }

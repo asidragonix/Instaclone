@@ -171,6 +171,7 @@ fun AdaptiveMainScaffold(
         CallOverlayDialog(
             callSession = currentActiveCall,
             currentUserId = viewModel.currentUserId,
+            isOutgoing = viewModel.isOutgoingCall(currentActiveCall),
             onAcceptCall = { viewModel.acceptCall(currentActiveCall) },
             onDeclineCall = { viewModel.declineCall(currentActiveCall) },
             onMarkConnected = { viewModel.markLocalCallConnected() },
@@ -442,8 +443,12 @@ fun AdaptiveMainScaffold(
                             onToggleFollow = { uid, following -> viewModel.toggleFollow(uid, following) },
                             onMessageUser = openDirectChat,
                             onStartCall = { peer, callType -> viewModel.startCall(peer, callType) },
-                            onUpdateProfile = { _, _, _, _, _, _, _, _ -> },
+                            onStartIncomingCallPreview = { peer, callType ->
+                                viewModel.startIncomingCallPreview(peer, callType)
+                            },
+                            onUpdateProfile = { _, _, _, _, _, _, _, _, _ -> },
                             onCreateHighlight = { _, _, _ -> },
+                            onDeleteHighlight = {},
                             onOpenStories = { stories -> activeStoryGroup = stories },
                             onOpenCreateStory = { showCreateStoryDialog = true },
                             onOpenCreatePost = { currentTab = InstaTab.CREATE },
@@ -456,6 +461,8 @@ fun AdaptiveMainScaffold(
                                 focusedReelId = reelId
                                 currentTab = InstaTab.REELS
                             },
+                            onEditReel = { reel -> editReelTarget = reel },
+                            onDeleteReel = { reelId -> viewModel.deleteReel(reelId) },
                             onSearchHashtag = openExploreWithQuery,
                             onSignOut = onSignOut,
                             onToggleLike = { post -> viewModel.toggleLike(post.id, post.id in likedPostIds) },
@@ -608,6 +615,7 @@ fun AdaptiveMainScaffold(
                             InstaTab.MESSAGES -> {
                                 DirectMessagesScreen(
                                     currentUserId = viewModel.currentUserId,
+                                    myProfile = myProfile,
                                     conversationsState = conversationsState,
                                     creatorsState = creatorsState,
                                     callSessions = callSessions,
@@ -630,6 +638,9 @@ fun AdaptiveMainScaffold(
                                         viewModel.deleteMessage(convId, msgId)
                                     },
                                     onStartCall = { peer, callType -> viewModel.startCall(peer, callType) },
+                                    onStartIncomingCallPreview = { peer, callType ->
+                                        viewModel.startIncomingCallPreview(peer, callType)
+                                    },
                                     onOpenProfile = openUserProfile
                                 )
                             }
@@ -660,7 +671,10 @@ fun AdaptiveMainScaffold(
                                     onToggleFollow = { uid, following -> viewModel.toggleFollow(uid, following) },
                                     onMessageUser = openDirectChat,
                                     onStartCall = { peer, callType -> viewModel.startCall(peer, callType) },
-                                    onUpdateProfile = { uname, dname, bio, avatar, cat, pronouns, website, visibility ->
+                                    onStartIncomingCallPreview = { peer, callType ->
+                                        viewModel.startIncomingCallPreview(peer, callType)
+                                    },
+                                    onUpdateProfile = { uname, dname, bio, avatar, cat, pronouns, website, visibility, verified ->
                                         viewModel.updateProfile(
                                             username = uname,
                                             displayName = dname,
@@ -669,11 +683,15 @@ fun AdaptiveMainScaffold(
                                             category = cat,
                                             pronouns = pronouns,
                                             website = website,
-                                            visibility = visibility
+                                            visibility = visibility,
+                                            isVerified = verified
                                         )
                                     },
                                     onCreateHighlight = { title, cover, storyIds ->
                                         viewModel.createHighlight(title, cover, storyIds)
+                                    },
+                                    onDeleteHighlight = { highlightId ->
+                                        viewModel.deleteHighlight(highlightId)
                                     },
                                     onOpenStories = { stories -> activeStoryGroup = stories },
                                     onOpenCreateStory = { showCreateStoryDialog = true },
@@ -686,6 +704,8 @@ fun AdaptiveMainScaffold(
                                         focusedReelId = reelId
                                         currentTab = InstaTab.REELS
                                     },
+                                    onEditReel = { reel -> editReelTarget = reel },
+                                    onDeleteReel = { reelId -> viewModel.deleteReel(reelId) },
                                     onSearchHashtag = openExploreWithQuery,
                                     onSignOut = onSignOut,
                                     onToggleLike = { post -> viewModel.toggleLike(post.id, post.id in likedPostIds) },

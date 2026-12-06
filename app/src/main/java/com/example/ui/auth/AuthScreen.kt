@@ -22,21 +22,30 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,12 +64,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.ui.theme.StoryRingGradient
+import com.google.firebase.Firebase
+import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 @Composable
 fun AuthScreen(
@@ -71,14 +89,20 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isEmailSignUp by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isErrorStatus by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
             onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Keep interactive Sign in with Google button visible */ },
+            onUnauthenticated = { /* Keep interactive auth controls visible */ },
             scope = scope
         )
     }
@@ -105,7 +129,7 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .height(190.dp)
                         .clip(RoundedCornerShape(28.dp))
                         .border(
                             width = 2.dp,
@@ -138,7 +162,7 @@ fun AuthScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 44.sp),
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp),
                             color = Color.White
                         )
                         Text(
@@ -149,20 +173,20 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 // Feature Highlights Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         AuthFeatureRow(
                             icon = Icons.Filled.FavoriteBorder,
@@ -179,22 +203,30 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                AnimatedVisibility(visible = errorMessage != null) {
+                AnimatedVisibility(visible = statusMessage != null) {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 16.dp),
+                            .padding(bottom = 14.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
+                            containerColor = if (isErrorStatus) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            }
                         ),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Text(
-                            text = errorMessage.orEmpty(),
+                            text = statusMessage.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            color = if (isErrorStatus) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
                             modifier = Modifier.padding(14.dp),
                             textAlign = TextAlign.Center
                         )
@@ -204,7 +236,7 @@ fun AuthScreen(
                 // Interactive Google Sign-In Button (>= 56dp height)
                 Button(
                     onClick = {
-                        errorMessage = null
+                        statusMessage = null
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,
@@ -215,7 +247,8 @@ fun AuthScreen(
                             },
                             onAuthError = { msg ->
                                 isLoading = false
-                                errorMessage = msg
+                                isErrorStatus = true
+                                statusMessage = msg
                             },
                             scope = scope,
                             onAuthCancelled = {
@@ -231,7 +264,7 @@ fun AuthScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(54.dp)
                         .testTag("google_sign_in_button")
                 ) {
                     if (isLoading) {
@@ -256,6 +289,196 @@ fun AuthScreen(
                             text = stringResource(R.string.sign_in_with_google),
                             style = MaterialTheme.typography.titleMedium
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = stringResource(R.string.or_continue_with),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Email & Password Auth Card (Sign In / Create Account / Reset Password)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.email_sign_in_tab),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            TextButton(
+                                onClick = {
+                                    isEmailSignUp = !isEmailSignUp
+                                    statusMessage = null
+                                },
+                                modifier = Modifier.testTag("toggle_email_auth_mode_button")
+                            ) {
+                                Text(
+                                    text = if (isEmailSignUp) {
+                                        stringResource(R.string.sign_in_action)
+                                    } else {
+                                        stringResource(R.string.create_account_action)
+                                    }
+                                )
+                            }
+                        }
+
+                        if (isEmailSignUp) {
+                            OutlinedTextField(
+                                value = displayName,
+                                onValueChange = { displayName = it.take(40) },
+                                label = { Text(stringResource(R.string.edit_display_name)) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("auth_display_name_input")
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = { email = it.trim().take(120) },
+                            label = { Text(stringResource(R.string.email_hint)) },
+                            leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next
+                            ),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_email_input")
+                        )
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it.take(80) },
+                            label = { Text(stringResource(R.string.password_hint)) },
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = "Toggle password visibility"
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_password_input")
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    val cleanEmail = email.trim()
+                                    if (cleanEmail.isBlank() || !cleanEmail.contains('@')) {
+                                        isErrorStatus = true
+                                        statusMessage = "Enter a valid email address above to receive a password reset link."
+                                        return@TextButton
+                                    }
+                                    scope.launch {
+                                        isLoading = true
+                                        runCatching {
+                                            Firebase.auth.sendPasswordResetEmail(cleanEmail).await()
+                                        }.onSuccess {
+                                            isErrorStatus = false
+                                            statusMessage = "Password reset link sent to $cleanEmail."
+                                        }.onFailure { err ->
+                                            isErrorStatus = true
+                                            statusMessage = err.localizedMessage ?: "Could not send password reset email."
+                                        }
+                                        isLoading = false
+                                    }
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier.testTag("forgot_password_button")
+                            ) {
+                                Text(stringResource(R.string.forgot_password))
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val cleanEmail = email.trim()
+                                    if (!cleanEmail.contains('@') || password.length < 6) {
+                                        isErrorStatus = true
+                                        statusMessage = "Enter a valid email and a password with at least 6 characters."
+                                        return@OutlinedButton
+                                    }
+                                    scope.launch {
+                                        statusMessage = null
+                                        isLoading = true
+                                        runCatching {
+                                            if (isEmailSignUp) {
+                                                val res = Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+                                                val cleanName = displayName.trim().ifBlank { cleanEmail.substringBefore('@') }
+                                                res.user?.updateProfile(
+                                                    UserProfileChangeRequest.Builder()
+                                                        .setDisplayName(cleanName)
+                                                        .build()
+                                                )?.await()
+                                            } else {
+                                                Firebase.auth.signInWithEmailAndPassword(cleanEmail, password).await()
+                                            }
+                                        }.onSuccess {
+                                            isLoading = false
+                                            onAuthSuccess()
+                                        }.onFailure { err ->
+                                            isLoading = false
+                                            isErrorStatus = true
+                                            statusMessage = err.localizedMessage ?: "Email authentication failed."
+                                        }
+                                    }
+                                },
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("email_auth_submit_button")
+                            ) {
+                                Text(
+                                    text = if (isEmailSignUp) {
+                                        stringResource(R.string.create_account_action)
+                                    } else {
+                                        stringResource(R.string.sign_in_action)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }

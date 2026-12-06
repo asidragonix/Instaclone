@@ -918,6 +918,8 @@
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
         import { 
             getAuth, 
+            setPersistence,
+            browserLocalPersistence,
             onAuthStateChanged, 
             signInWithEmailAndPassword, 
             createUserWithEmailAndPassword, 
@@ -975,6 +977,11 @@
         const googleProvider = new GoogleAuthProvider();
         googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+        // Ensure auth session persists across page reloads, browser restarts, and reopened web links
+        const persistenceReady = setPersistence(auth, browserLocalPersistence).catch((err) => {
+            console.warn('Auth local persistence notice:', err?.message || err);
+        });
+
         window.firebaseApp = app;
         window.firebaseAuth = auth;
         window.firebaseDb = db;
@@ -997,16 +1004,26 @@
 
         // Auth helpers exposed for classic scripts
         window.firebaseAuthHelpers = {
-            signInEmail: (email, pass) => signInWithEmailAndPassword(auth, email, pass),
+            signInEmail: async (email, pass) => {
+                await persistenceReady;
+                return signInWithEmailAndPassword(auth, email, pass);
+            },
             signUpEmail: async (email, pass, displayName) => {
+                await persistenceReady;
                 const cred = await createUserWithEmailAndPassword(auth, email, pass);
                 if (displayName && cred.user) {
                     await updateProfile(cred.user, { displayName });
                 }
                 return cred;
             },
-            signInGoogle: () => signInWithPopup(auth, googleProvider),
-            signInGoogleRedirect: () => signInWithRedirect(auth, googleProvider),
+            signInGoogle: async () => {
+                await persistenceReady;
+                return signInWithPopup(auth, googleProvider);
+            },
+            signInGoogleRedirect: async () => {
+                await persistenceReady;
+                return signInWithRedirect(auth, googleProvider);
+            },
             resetPassword: (email) => sendPasswordResetEmail(auth, email),
             signOutUser: () => signOut(auth)
         };
@@ -1339,20 +1356,29 @@
         };
 
         // Handle Google Redirect Sign-In result on page boot (mobile / popup-blocked fallback)
-        getRedirectResult(auth).then((result) => {
-            if (result?.user && window.showToast) {
-                window.showToast('Signed in with Google!', 'success');
-            }
-        }).catch((err) => {
-            if (err && err.code && window.showLandingAuthAlert) {
-                window.showLandingAuthAlert(window.formatFirebaseAuthError ? window.formatFirebaseAuthError(err) : (err.message || 'Google sign-in failed.'));
-            }
-        });
+        const redirectCheckedPromise = persistenceReady
+            .then(() => getRedirectResult(auth))
+            .then((result) => {
+                if (result?.user && window.showToast) {
+                    window.showToast('Signed in with Google!', 'success');
+                }
+                return result;
+            })
+            .catch((err) => {
+                if (err && err.code && window.showLandingAuthAlert) {
+                    window.showLandingAuthAlert(window.formatFirebaseAuthError ? window.formatFirebaseAuthError(err) : (err.message || 'Google sign-in failed.'));
+                }
+                return null;
+            });
 
         // Firebase Auth State Listener (auto-unlocks session + syncs same-account profile from Firestore)
         onAuthStateChanged(auth, async (user) => {
             if (ownUserDocUnsub) { ownUserDocUnsub(); ownUserDocUnsub = null; }
             if (user) {
+                window.isGuestSession = false;
+                if (window.saveActiveSessionMeta) {
+                    window.saveActiveSessionMeta('firebase', user.uid, user.email || '');
+                }
                 const defaultHandle = String(
                     (user.email ? user.email.split('@')[0] : '') || user.displayName || 'creator'
                 ).toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 28) || ('creator_' + user.uid.slice(0, 6));
@@ -1443,9 +1469,21 @@
                 window.setupIncomingCallListener();
                 window.loginSuccess && window.loginSuccess();
             } else {
+                await persistenceReady;
+                await redirectCheckedPromise;
+                if (typeof auth.authStateReady === 'function') {
+                    await auth.authStateReady();
+                }
+                if (auth.currentUser) return;
                 window.firebaseDmHelpers.unsubscribeAll();
                 if (incomingCallUnsub) { incomingCallUnsub(); incomingCallUnsub = null; }
                 window.setupUsersDirectoryListener();
+                const savedMeta = window.getSavedActiveSessionMeta ? window.getSavedActiveSessionMeta() : null;
+                if (savedMeta?.mode === 'guest') {
+                    window.isGuestSession = true;
+                    window.loginSuccess && window.loginSuccess();
+                    return;
+                }
                 if (!window.isGuestSession && window.isAuthenticated) {
                     window.resetSessionToLoggedOut && window.resetSessionToLoggedOut();
                 }
@@ -2032,6 +2070,7 @@
         };
 
         window.resetSessionToLoggedOut = function() {
+            window.clearActiveSessionMeta && window.clearActiveSessionMeta();
             window.isAuthenticated = false;
             window.isGuestSession = false;
             window.activeChatUser = null;
@@ -2347,6 +2386,29 @@
             });
         };
 
+        window.ACTIVE_SESSION_META_KEY = 'instaclone_active_session_v1';
+        window.saveActiveSessionMeta = function(mode, uid, email = '') {
+            try {
+                localStorage.setItem(window.ACTIVE_SESSION_META_KEY, JSON.stringify({
+                    mode: mode || 'firebase',
+                    uid: uid || 'guest',
+                    email: email || '',
+                    updatedAt: Date.now()
+                }));
+            } catch (e) {}
+        };
+        window.getSavedActiveSessionMeta = function() {
+            try {
+                const raw = localStorage.getItem(window.ACTIVE_SESSION_META_KEY);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) {
+                return null;
+            }
+        };
+        window.clearActiveSessionMeta = function() {
+            try { localStorage.removeItem(window.ACTIVE_SESSION_META_KEY); } catch (e) {}
+        };
+
         (function initAppHydration() {
             try {
                 localStorage.removeItem('instaclone_app_state_v2');
@@ -2354,11 +2416,22 @@
                 localStorage.removeItem('instaclone_100_bot_reels_v1');
                 localStorage.removeItem('instaclone_100_bot_logs_v1');
             } catch (e) {}
-            window.loadAppState('guest');
-            window.rebuildCombinedPosts();
-            window.rebuildCombinedStories();
-            window.rebuildCombinedReels();
-            window.updateUnreadMsgBadges();
+            const savedMeta = window.getSavedActiveSessionMeta();
+            if (savedMeta && savedMeta.mode === 'guest') {
+                window.isGuestSession = true;
+                window.switchAccountStorageScope('guest');
+                if (window.loginSuccess) window.loginSuccess();
+            } else if (savedMeta && savedMeta.mode === 'firebase' && savedMeta.uid) {
+                window.isGuestSession = false;
+                window.switchAccountStorageScope(savedMeta.uid);
+                if (window.loginSuccess) window.loginSuccess();
+            } else {
+                window.loadAppState('guest');
+                window.rebuildCombinedPosts();
+                window.rebuildCombinedStories();
+                window.rebuildCombinedReels();
+                window.updateUnreadMsgBadges();
+            }
         })();
 
         // ==========================================
@@ -2564,6 +2637,7 @@
 
         function enterAsGuest() {
             window.isGuestSession = true;
+            window.saveActiveSessionMeta('guest', 'guest', '');
             window.switchAccountStorageScope('guest');
             if (!window.userProfile.name || window.userProfile.name === 'Creator') {
                 window.userProfile.name = 'Guest';
@@ -2586,6 +2660,8 @@
         window.loginSuccess = loginSuccess;
 
         async function handleSignOut() {
+            window.clearActiveSessionMeta && window.clearActiveSessionMeta();
+            window.isGuestSession = false;
             try {
                 if (window.firebaseUpdatePresence) await window.firebaseUpdatePresence(false);
                 if (window.firebaseDmHelpers) window.firebaseDmHelpers.unsubscribeAll();

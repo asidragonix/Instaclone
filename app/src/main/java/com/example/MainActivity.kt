@@ -110,7 +110,7 @@ private fun AuthenticatedAppSession(
                     initialDisplayName = user.displayName,
                     initialEmailPrefix = user.email?.substringBefore('@'),
                     initialPhotoUrl = user.photoUrl?.toString(),
-                    reelsStore = ReelsStore(app.applicationContext)
+                    reelsStore = ReelsStore(app.applicationContext, user.uid)
                 )
             }
         }

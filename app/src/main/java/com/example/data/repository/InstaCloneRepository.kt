@@ -131,7 +131,8 @@ class InstaCloneRepository(
         category: String = "",
         pronouns: String = "",
         website: String = "",
-        visibility: String = "public"
+        visibility: String = "public",
+        isVerified: Boolean = false
     ): Result<Unit> {
         val uid = requireUserId()
         val docRef = db.collection("profiles").document(uid)
@@ -154,6 +155,7 @@ class InstaCloneRepository(
                     "pronouns" to safePronouns,
                     "website" to safeWebsite,
                     "visibility" to safeVisibility,
+                    "isVerified" to isVerified,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -163,6 +165,17 @@ class InstaCloneRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun profileExists(userId: String): Boolean {
+        if (userId.isBlank()) return false
+        return try {
+            db.collection("profiles").document(userId).get().await().exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -1108,29 +1121,33 @@ class InstaCloneRepository(
     suspend fun startCallSession(
         myProfile: UserProfile,
         peerProfile: UserProfile,
-        callType: String
+        callType: String,
+        callerSessionId: String = ""
     ): Result<CallSession> {
         val uid = requireUserId()
         val callId = "call_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val callRef = db.collection("calls").document(callId)
         val safeType = if (callType == "video") "video" else "voice"
         val participantIds = listOf(uid, peerProfile.userId)
+        val safeCallerSess = callerSessionId.take(80)
         return try {
-            callRef.set(
-                mapOf(
-                    "callerId" to uid,
-                    "callerUsername" to sanitizeUsername(myProfile.username, uid),
-                    "callerAvatarData" to myProfile.avatarData.take(340000),
-                    "calleeId" to peerProfile.userId,
-                    "calleeUsername" to sanitizeUsername(peerProfile.username, peerProfile.userId),
-                    "calleeAvatarData" to peerProfile.avatarData.take(340000),
-                    "participantIds" to participantIds,
-                    "callType" to safeType,
-                    "status" to "ringing",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "callerId" to uid,
+                "callerUsername" to sanitizeUsername(myProfile.username, uid),
+                "callerAvatarData" to myProfile.avatarData.take(340000),
+                "calleeId" to peerProfile.userId,
+                "calleeUsername" to sanitizeUsername(peerProfile.username, peerProfile.userId),
+                "calleeAvatarData" to peerProfile.avatarData.take(340000),
+                "participantIds" to participantIds,
+                "callType" to safeType,
+                "status" to "ringing",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeCallerSess.isNotBlank()) {
+                payload["callerSessionId"] = safeCallerSess
+            }
+            callRef.set(payload).await()
             Result.success(
                 CallSession(
                     id = callId,
@@ -1141,6 +1158,7 @@ class InstaCloneRepository(
                     calleeUsername = peerProfile.username,
                     calleeAvatarData = peerProfile.avatarData,
                     participantIds = participantIds,
+                    callerSessionId = safeCallerSess,
                     callType = safeType,
                     status = "ringing"
                 )
@@ -1170,7 +1188,11 @@ class InstaCloneRepository(
             }
     }
 
-    suspend fun updateCallStatus(callId: String, status: String): Result<Unit> {
+    suspend fun updateCallStatus(
+        callId: String,
+        status: String,
+        calleeSessionId: String? = null
+    ): Result<Unit> {
         requireUserId()
         val callRef = db.collection("calls").document(callId)
         val safeStatus = if (status in listOf("ringing", "active", "ended", "declined", "missed")) {
@@ -1179,12 +1201,14 @@ class InstaCloneRepository(
             "ended"
         }
         return try {
-            callRef.update(
-                mapOf(
-                    "status" to safeStatus,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "status" to safeStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!calleeSessionId.isNullOrBlank()) {
+                updates["calleeSessionId"] = calleeSessionId.take(80)
+            }
+            callRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
